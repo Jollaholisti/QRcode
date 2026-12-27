@@ -24,4 +24,4 @@ Tested on Linux Mint 22.3.
 
 Copyright © 2026 Jollaholisti. Licensed under GPL-3.0-or-later, see [LICENSE](LICENSE).
 
-[Kuvakaappaus](Clean QR_screenshot.png)
+[Kuvakaappaus](https://github.com/Jollaholisti/clean-qr/blob/main/Clean%20QR_screenshot.png?raw=true)
