@@ -1,8 +1,8 @@
-# Clean QR
+# QRcode
 
 [In English](README.md)
 
-QR-koodigeneraattori Linux Mintille. Tallentaa koodit SVG- ja PNG-muodossa ja seuraa järjestelmän teemaa sekä tummaa tilaa.
+QR-koodigeneraattori Linux Mintille 22.3+. Tallentaa koodit SVG- ja PNG-muodossa ja seuraa järjestelmän teemaa sekä tummaa tilaa.
 
 ## Ominaisuudet
 
