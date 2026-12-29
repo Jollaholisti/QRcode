@@ -24,8 +24,10 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 import qrcode
 from PIL import Image, ImageDraw
 
-APP_ID = "clean-qr"
-APP_VERSION = "2.1.1"
+APP_ID = "qrcode-gtk"
+# Lets the icon work when the script is run straight from a source folder.
+LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
+APP_VERSION = "2.2.1"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -41,6 +43,8 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.2.1", "Menu and panel icon fix, logo size slider disabled when unused, tidier preview info."),
+        ("2.2.0", "Renamed to QRcode, new app icon, shown also in the top-left corner of the window."),
         ("2.1.1", "Added author and GPL-3.0-or-later license information."),
         ("2.1.0", "Export runs in the background, smaller PNG files, no redundant preview redraws, asks before replacing an existing PNG."),
         ("2.0.0", "Native GTK 3 interface that follows the Linux Mint theme, dark mode, font and language."),
@@ -59,6 +63,8 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.2.1", "Korjaus valikon ja paneelin kuvakkeeseen, logon kokosäädin pois käytöstä kun sitä ei tarvita, siistimpi esikatselun tietorivi."),
+        ("2.2.0", "Uusi nimi QRcode ja oma kuvake, joka näkyy myös ikkunan vasemmassa yläkulmassa."),
         ("2.1.1", "Lisätty tekijätiedot ja GPL-3.0-or-later-lisenssi."),
         ("2.1.0", "Vienti taustalla, pienemmät PNG-tiedostot, ei turhia esikatselun piirtoja, kysyy ennen olemassa olevan PNG:n korvaamista."),
         ("2.0.0", "Natiivi GTK 3 -käyttöliittymä, joka seuraa Linux Mintin teemaa, tummaa tilaa, fonttia ja kieltä."),
@@ -80,7 +86,7 @@ CHANGELOG = {
 
 TRANSLATIONS = {
     "en": {
-        "title": "Clean Merged QR Code Generator",
+        "title": "QRcode",
         "subtitle": "Vector SVG & crisp PNG export with live preview",
         "menu_info": "Info",
         "menu_about": "About & Changelog...",
@@ -124,7 +130,7 @@ TRANSLATIONS = {
         "error_msg": "Failed to save SVG:\n{err}",
     },
     "fi": {
-        "title": "Puhdas yhdistetty QR-koodi",
+        "title": "QRcode",
         "subtitle": "Vektori-SVG ja terävä PNG-vienti reaaliaikaisella esikatselulla",
         "menu_info": "Info",
         "menu_about": "Tietoja ja päivitykset...",
@@ -384,7 +390,7 @@ class ColorScheme:
         self.gtk.set_property("gtk-application-prefer-dark-theme", dark)
 
 
-class CleanQRWindow(Gtk.ApplicationWindow):
+class QRcodeWindow(Gtk.ApplicationWindow):
     PREVIEW_SIZE = 280
 
     def __init__(self, app):
@@ -395,12 +401,33 @@ class CleanQRWindow(Gtk.ApplicationWindow):
         self.preview_key = None
         self.busy = False
         self.translators = []  # callables that refresh the visible texts
-        self.set_icon_name("view-grid-symbolic")
+        self._setup_titlebar()
         self._build_ui()
         self.apply_language()
         self.connect("destroy", self._on_destroy)
         # Do not close in the middle of writing a file.
         self.connect("delete-event", lambda *_: self.busy)
+
+    def _setup_titlebar(self):
+        """Own title bar, so the icon is always visible in the top-left corner."""
+        if Gtk.IconTheme.get_default().has_icon(APP_ID):
+            self.set_icon_name(APP_ID)
+            image = Gtk.Image.new_from_icon_name(APP_ID, Gtk.IconSize.LARGE_TOOLBAR)
+        elif os.path.exists(LOCAL_ICON):
+            self.set_icon_from_file(LOCAL_ICON)
+            image = Gtk.Image.new_from_pixbuf(
+                GdkPixbuf.Pixbuf.new_from_file_at_size(LOCAL_ICON, 24, 24))
+        else:
+            image = Gtk.Image()
+        self.header = Gtk.HeaderBar(show_close_button=True)
+        # Keep the system's window buttons, minus a second icon or app menu.
+        layout = Gtk.Settings.get_default().get_property("gtk-decoration-layout") or ""
+        sides = (layout or ":minimize,maximize,close").split(":")
+        self.header.set_decoration_layout(":".join(
+            ",".join(b for b in side.split(",") if b not in ("menu", "icon"))
+            for side in sides))
+        self.header.pack_start(image)
+        self.set_titlebar(self.header)
 
     def t(self, key):
         return TRANSLATIONS[self.lang][key]
@@ -494,6 +521,9 @@ class CleanQRWindow(Gtk.ApplicationWindow):
 
         self.logo_scale = self._scale(10, 26, round(DEFAULT_LOGO_RATIO * 100))
         add("logo_size", self.logo_scale)
+        self.logo_scale.set_sensitive(False)
+        self.logo_check.connect(
+            "toggled", lambda check: self.logo_scale.set_sensitive(check.get_active()))
 
         self.png_check = self._translated(Gtk.CheckButton(), "export_png")
         form.attach(self.png_check, 0, next(rows), 1, 1)
@@ -518,7 +548,9 @@ class CleanQRWindow(Gtk.ApplicationWindow):
             side.pack_start(label, False, False, 0)
 
     def apply_language(self):
-        self.set_title(f"{self.t('title')} v{APP_VERSION}")
+        title = f"{self.t('title')} v{APP_VERSION}"
+        self.set_title(title)
+        self.header.set_title(title)
         for refresh in self.translators:
             refresh()
         level = self.ecc_level
@@ -592,7 +624,9 @@ class CleanQRWindow(Gtk.ApplicationWindow):
         self.preview.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(
             GLib.Bytes.new(image.tobytes()), GdkPixbuf.Colorspace.RGB, True, 8,
             size, size, size * 4))
-        self.info_label.set_text(self.t("preview_info").format(n=n, ecc=self.ecc_level, res=res))
+        info = self.t("preview_info").format(n=n, ecc=self.ecc_level, res=res)
+        # Break before the last item, so "px" never wraps on its own.
+        self.info_label.set_text("\n".join(part.strip() for part in info.rsplit("•", 1)))
         return False
 
     def _message(self, kind, title, text="", buttons=Gtk.ButtonsType.OK):
@@ -696,7 +730,7 @@ class CleanQRWindow(Gtk.ApplicationWindow):
         dialog.set_license_type(Gtk.License.GPL_3_0)  # "version 3 or later"
         dialog.set_website("https://github.com/Jollaholisti")
         dialog.set_website_label("GitHub")
-        dialog.set_logo_icon_name("view-grid-symbolic")
+        dialog.set_logo_icon_name(APP_ID)
         view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD, left_margin=6)
         view.get_buffer().set_text(history)
         scroll = Gtk.ScrolledWindow(min_content_height=140, margin=12)
@@ -707,9 +741,9 @@ class CleanQRWindow(Gtk.ApplicationWindow):
         dialog.destroy()
 
 
-class CleanQRApp(Gtk.Application):
+class QRcodeApp(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="local.cleanqr")
+        super().__init__(application_id="io.github.jollaholisti.qrcode")
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -718,7 +752,7 @@ class CleanQRApp(Gtk.Application):
     def do_activate(self):
         window = self.get_active_window()
         if window is None:
-            window = CleanQRWindow(self)
+            window = QRcodeWindow(self)
             window.show_all()
         window.present()
 
@@ -729,4 +763,4 @@ if __name__ == "__main__":
     except locale.Error:
         pass
     GLib.set_prgname(APP_ID)
-    CleanQRApp().run(None)
+    QRcodeApp().run(None)
