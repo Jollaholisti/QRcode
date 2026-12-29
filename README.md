@@ -1,6 +1,6 @@
 # QRcode
 
-[Suomeksi](README.fi.md)
+[Suomeksi](LUEMINUT.md)
 
 A QR code generator for Linux Mint 22.3+. It saves codes as SVG and PNG and follows the system theme, including dark mode.
 
