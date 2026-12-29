@@ -24,4 +24,4 @@ Testattu: Linux Mint 22.3.
 
 Copyright © 2026 Jollaholisti. GPL-3.0-or-later, katso [LICENSE](LICENSE).
 
-[Kuvakaappaus](https://github.com/Jollaholisti/clean-qr/blob/main/Clean%20QR_screenshot.png?raw=true)
+[Kuvakaappaus](https://github.com/Jollaholisti/QRcode/blob/main/QRcode_screenshot.png)
