@@ -24,4 +24,4 @@ Tested on Linux Mint 22.3.
 
 Copyright © 2026 Jollaholisti. Licensed under GPL-3.0-or-later, see [LICENSE](LICENSE).
 
-[Screenshot](https://github.com/Jollaholisti/QRcode/blob/main/QRcode_screenshot.png)
+[Screenshot](QRcode_screenshot.png)
