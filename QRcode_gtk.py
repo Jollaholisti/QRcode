@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -43,6 +43,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.2.2", "A wide quiet zone no longer enlarges the logo area over the QR code."),
         ("2.2.1", "Menu and panel icon fix, logo size slider disabled when unused, tidier preview info."),
         ("2.2.0", "Renamed to QRcode, new app icon, shown also in the top-left corner of the window."),
         ("2.1.1", "Added author and GPL-3.0-or-later license information."),
@@ -63,6 +64,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.2.2", "Leveä reunus ei enää suurenna logoaluetta QR-koodin päälle."),
         ("2.2.1", "Korjaus valikon ja paneelin kuvakkeeseen, logon kokosäädin pois käytöstä kun sitä ei tarvita, siistimpi esikatselun tietorivi."),
         ("2.2.0", "Uusi nimi QRcode ja oma kuvake, joka näkyy myös ikkunan vasemmassa yläkulmassa."),
         ("2.1.1", "Lisätty tekijätiedot ja GPL-3.0-or-later-lisenssi."),
@@ -191,7 +193,10 @@ def apply_logo_cutout(matrix, ratio: float = DEFAULT_LOGO_RATIO):
     if ratio <= 0.0 or n <= 0:
         return cleared, None
 
-    size = max(3, int(round(n * ratio)))
+    # Size the area from the code itself, counting at most 4 modules of quiet
+    # zone per side, so that a wider border cannot make it cover more data.
+    quiet = next((i for i, row in enumerate(matrix) if any(row)), 0)
+    size = max(3, int(round(min(n, n - 2 * quiet + 8) * ratio)))
     if size % 2 != n % 2:
         size += 1
     start = (n - size) // 2
