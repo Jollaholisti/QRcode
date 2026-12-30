@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.3.0"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -43,6 +43,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.3.0", "The interface language now follows the system language; the manual language menu was removed."),
         ("2.2.2", "A wide quiet zone no longer enlarges the logo area over the QR code."),
         ("2.2.1", "Menu and panel icon fix, logo size slider disabled when unused, tidier preview info."),
         ("2.2.0", "Renamed to QRcode, new app icon, shown also in the top-left corner of the window."),
@@ -64,6 +65,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.3.0", "Käyttöliittymän kieli valitaan nyt järjestelmän kielen mukaan; käsin tehtävä kielivalinta poistettiin."),
         ("2.2.2", "Leveä reunus ei enää suurenna logoaluetta QR-koodin päälle."),
         ("2.2.1", "Korjaus valikon ja paneelin kuvakkeeseen, logon kokosäädin pois käytöstä kun sitä ei tarvita, siistimpi esikatselun tietorivi."),
         ("2.2.0", "Uusi nimi QRcode ja oma kuvake, joka näkyy myös ikkunan vasemmassa yläkulmassa."),
@@ -92,7 +94,6 @@ TRANSLATIONS = {
         "subtitle": "Vector SVG & crisp PNG export with live preview",
         "menu_info": "Info",
         "menu_about": "About & Changelog...",
-        "language": "Language",
         "url": "URL or text",
         "resolution": "Resolution (px)",
         "border": "Quiet zone / border",
@@ -136,7 +137,6 @@ TRANSLATIONS = {
         "subtitle": "Vektori-SVG ja terävä PNG-vienti reaaliaikaisella esikatselulla",
         "menu_info": "Info",
         "menu_about": "Tietoja ja päivitykset...",
-        "language": "Kieli",
         "url": "Linkki (URL) tai teksti",
         "resolution": "Resoluutio (px)",
         "border": "Reunamarginaali",
@@ -367,8 +367,15 @@ def generate_png(
 
 
 def system_language() -> str:
-    name = locale.getlocale(locale.LC_MESSAGES)[0] or os.environ.get("LANG", "")
-    return "fi" if name.lower().startswith("fi") else "en"
+    """The user's preferred supported language, English if there is none."""
+    # Honours LANGUAGE, LC_ALL, LC_MESSAGES and LANG in the standard order.
+    for name in GLib.get_language_names():
+        code = name.split("_")[0].split(".")[0].lower()
+        if code in TRANSLATIONS:
+            return code
+        if code == "c":
+            break
+    return "en"
 
 
 class ColorScheme:
@@ -491,13 +498,6 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             widget.set_hexpand(True)
             form.attach(widget, 0, next(rows), 1, 1)
 
-        self.lang_combo = Gtk.ComboBoxText()
-        for code, name in (("en", "English (EN)"), ("fi", "Suomi (FI)")):
-            self.lang_combo.append(code, name)
-        self.lang_combo.set_active_id(self.lang)
-        self.lang_combo.connect("changed", self.on_lang_change)
-        add("language", self.lang_combo)
-
         self.url_entry = Gtk.Entry(text="https://example.com")
         self.url_entry.connect("changed", self.schedule_preview)
         add("url", self.url_entry)
@@ -565,10 +565,6 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.ecc_combo.set_active_id(level)
         self.schedule_preview()
 
-    def on_lang_change(self, combo):
-        self.lang = combo.get_active_id()
-        self.apply_language()
-
     def schedule_preview(self, *_args):
         self.ecc_level = self.ecc_combo.get_active_id() or self.ecc_level
         if self.preview_job is None and hasattr(self, "logo_label"):
@@ -599,7 +595,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         angle = self.radius_scale.get_value()
         pct = round(self.logo_scale.get_value())
         logo = self.logo_check.get_active()
-        key = (url, border, res, round(angle), pct, logo, self.ecc_level, self.lang)
+        key = (url, border, res, round(angle), pct, logo, self.ecc_level)
         if key == self.preview_key:
             return False
         self.preview_key = key

@@ -2,6 +2,10 @@
 
 All notable changes to QRcode are listed here, newest first.
 
+## [2.3.0] - 2026-12-30
+
+- The interface language now follows the system language; the manual language menu was removed.
+
 ## [2.2.2] - 2026-12-29
 
 - A wide quiet zone no longer enlarges the logo area over the QR code.
