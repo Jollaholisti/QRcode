@@ -26,3 +26,7 @@ Testattu: Linux Mint 22.3.
 Copyright © 2026 Jollaholisti. GPL-3.0-or-later, katso [LICENSE](LICENSE).
 
 ![Kuvakaappaus](QRcode_screenshot.png)
+
+## Muutosloki
+
+[Muutosloki](CHANGELOG.md)
