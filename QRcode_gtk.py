@@ -26,12 +26,12 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 import qrcode
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -47,6 +47,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.5.0", "The info card is now square (1:1) and can use the site's theme colour; all PNG files are tagged 300 DPI."),
         ("2.4.0", "Optional info card (PNG) showing the real domain, a title and a call to action, with link warnings."),
         ("2.3.0", "The interface language now follows the system language; the manual language menu was removed."),
         ("2.2.2", "A wide quiet zone no longer enlarges the logo area over the QR code."),
@@ -70,6 +71,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.5.0", "Tietokortti on nyt neliö (1:1) ja voi käyttää sivuston teemaväriä; kaikkiin PNG-tiedostoihin merkitään 300 DPI."),
         ("2.4.0", "Valinnainen tietokortti (PNG), jossa näkyvät todellinen verkkotunnus, otsikko ja toimintakehote, sekä linkkivaroitukset."),
         ("2.3.0", "Käyttöliittymän kieli valitaan nyt järjestelmän kielen mukaan; käsin tehtävä kielivalinta poistettiin."),
         ("2.2.2", "Leveä reunus ei enää suurenna logoaluetta QR-koodin päälle."),
@@ -401,9 +403,11 @@ def generate_png(
     image = render_qr_image(matrix, target_size, frame_angle)
     if image.mode == "L":
         image = image.convert("1", dither=Image.Dither.NONE)
-    image.save(png_filename, format="PNG")
+    image.save(png_filename, format="PNG", dpi=PNG_DPI)
 
 
+PNG_DPI = (300, 300)
+CARD_COLOR = "#1f5077"
 CARD_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf"
 
 
@@ -439,13 +443,19 @@ class _HeadParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.title, self.og_title, self.in_title = "", "", False
+        self.colors = {}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "title":
             self.in_title = True
-        elif tag == "meta" and attrs.get("property") == "og:title":
-            self.og_title = attrs.get("content") or ""
+        elif tag == "meta":
+            name = (attrs.get("name") or "").lower()
+            if attrs.get("property") == "og:title":
+                self.og_title = attrs.get("content") or ""
+            elif name in ("theme-color", "msapplication-tilecolor"):
+                # Keep the first one: later ones are often dark-mode variants.
+                self.colors.setdefault(name, attrs.get("content") or "")
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -457,7 +467,7 @@ class _HeadParser(HTMLParser):
 
 
 def fetch_page_info(url):
-    """(title, final address). Reads at most 512 KiB of the page."""
+    """(title, final address, theme colour or ""). Reads at most 512 KiB of the page."""
     request = urllib.request.Request(url, headers={"User-Agent": "QRcode/" + APP_VERSION})
     with urllib.request.urlopen(request, timeout=8) as response:
         final_url = response.geturl()
@@ -471,7 +481,24 @@ def fetch_page_info(url):
     parser.feed(page)
     # Drop control and direction-changing characters that could disguise text.
     title = "".join(c for c in " ".join((parser.og_title or parser.title).split()) if c.isprintable())
-    return title[:80], final_url
+    color = parser.colors.get("theme-color") or parser.colors.get("msapplication-tilecolor")
+    return title[:80], final_url, _hex_color(color)
+
+
+def _hex_color(value):
+    """A CSS colour as #rrggbb, or "" if it cannot be read."""
+    try:
+        return "#%02x%02x%02x" % ImageColor.getrgb((value or "").strip())[:3]
+    except ValueError:
+        return ""
+
+
+def _text_on(color):
+    """White or near-black, whichever contrasts better with the background."""
+    r, g, b = (c / 255 for c in ImageColor.getrgb(color))
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b))
+    light = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return "#ffffff" if 1.05 / (light + 0.05) >= (light + 0.05) / 0.06 else "#111111"
 
 
 def _wrap(text, font, width):
@@ -493,37 +520,46 @@ def _wrap(text, font, width):
     return lines + [line] if line else lines
 
 
-def render_card(matrix, width, title, host, redirect, cta):
-    """Card with a header, the QR code and a call to action."""
-    u = width / 600
-    pad, text_width = round(30 * u), round(540 * u)
+def render_card(matrix, side, title, host, redirect, cta, color=""):
+    """Square card: header, QR code and call to action."""
+    u = side / 600
+    pad, gap, text_width = round(24 * u), round(10 * u), round(552 * u)
+    color = color or CARD_COLOR
+    on_color = _text_on(color)
 
-    def block(text, size, bold, color, limit=None):
-        font = ImageFont.truetype(CARD_FONT % ("-Bold" if bold else ""), round(size * u))
-        lines = _wrap(text, font, text_width)
-        if limit and len(lines) > limit:
+    def block(text, size, bold, fill, limit):
+        """Text rows. Shrinks to fit the line limit."""
+        for points in range(size, 11, -2):
+            font = ImageFont.truetype(CARD_FONT % ("-Bold" if bold else ""), round(points * u))
+            lines = _wrap(text, font, text_width)
+            if len(lines) <= limit or (bold and points <= size - 8):
+                break
+        if bold and len(lines) > limit:  # only free text is ever shortened
             lines = lines[:limit]
             lines[-1] = lines[-1][:-1] + "…"
-        return [(line, font, color, round(size * 1.3 * u)) for line in lines]
+        return [(line, font, fill, round(points * 1.3 * u)) for line in lines]
 
-    # The domain is never shortened: cutting it could hide who owns it.
-    head = block(title, 36, True, "#ffffff", 2) + block(host, 28, False, "#cfe0f0")
+    # The domain is never cut: that could hide who owns it.
+    head = block(title, 34, True, on_color, 2) + block(host, 26, False, on_color, 3)
     if redirect:
-        head += block("→ " + redirect, 24, False, "#ffd9a0")
-    foot = block(cta, 30, True, "#222222", 2)
+        head += block("→ " + redirect, 22, False, on_color, 2)
+    foot = block(cta, 28, True, "#111111", 2)
     head_h = sum(row[3] for row in head) + 2 * pad
-    foot_h = sum(row[3] for row in foot) + 2 * pad if foot else pad
-    qr_size = round(500 * u)
+    foot_h = sum(row[3] for row in foot) + 2 * pad if foot else 0
+    qr_size = min(side - 2 * gap, side - head_h - foot_h - 2 * gap)
 
-    card = Image.new("RGB", (width, head_h + qr_size + foot_h), "#ffffff")
+    card = Image.new("RGB", (side, side), "#ffffff")
     draw = ImageDraw.Draw(card)
-    draw.rectangle((0, 0, width, head_h - 1), fill="#1f5077")
-    card.paste(render_qr_image(matrix, qr_size), ((width - qr_size) // 2, head_h))
+    draw.rectangle((0, 0, side, head_h - 1), fill=color)
+    top = head_h + (side - head_h - foot_h - qr_size) // 2
+    card.paste(render_qr_image(matrix, qr_size), ((side - qr_size) // 2, top))
     if foot:
-        draw.rectangle((0, head_h + qr_size, width, card.height), fill="#f5ecdc")
-    for rows, y in ((head, pad), (foot, head_h + qr_size + pad)):
-        for line, font, color, height in rows:
-            draw.text((pad, y), line, font=font, fill=color)
+        # A pale tint of the same colour keeps the dark text readable.
+        tint = tuple(round(255 - (255 - c) * 0.15) for c in ImageColor.getrgb(color))
+        draw.rectangle((0, side - foot_h, side, side), fill=tint)
+    for rows, y in ((head, pad), (foot, side - foot_h + pad)):
+        for line, font, fill, height in rows:
+            draw.text(((side - font.getlength(line)) / 2, y), line, font=font, fill=fill)
             y += height
     return card
 
@@ -573,7 +609,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.last_dir = os.path.expanduser("~")
         self.preview_job = None
         self.preview_key = None
-        self.final_url = ""
+        self.final_url = self.page_color = ""
         self.busy = False
         self.translators = []  # callables that refresh the visible texts
         self._setup_titlebar()
@@ -757,7 +793,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
 
     def forget_page(self, *_args):
         """Fetched facts belong to one address only."""
-        self.final_url = ""
+        self.final_url = self.page_color = ""
         self.title_entry.set_text("")
         self.card_status.set_text(self.t("card_privacy"))
 
@@ -785,7 +821,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         elif error:
             self.card_status.set_text(self.t("card_failed").format(err=error))
         else:
-            title, self.final_url = info
+            title, self.final_url, self.page_color = info
             self.title_entry.set_text(title)
             self.card_status.set_text(self.t("card_fetched"))
             self.schedule_preview()
@@ -799,7 +835,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         target = url_host(self.final_url) if self.final_url else ""
         return dict(title=self.title_entry.get_text().strip(), host=host,
                     redirect=target if target != host else "",
-                    cta=self.cta_entry.get_text().strip())
+                    cta=self.cta_entry.get_text().strip(), color=self.page_color)
 
     def schedule_preview(self, *_args):
         self.ecc_level = self.ecc_combo.get_active_id() or self.ecc_level
@@ -860,7 +896,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             self.logo_label.set_text(self.t("preview_logo_off").format(pct=pct))
         if card:
             image = render_card(matrix, 600, **card)
-            image.thumbnail((self.PREVIEW_SIZE, 440))
+            image.thumbnail((self.PREVIEW_SIZE, self.PREVIEW_SIZE))
             image = image.convert("RGBA")
         # Transparent corners show the theme's own background.
         self.preview.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(
@@ -975,8 +1011,8 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             try:
                 if s["logo"]:
                     matrix, _ = apply_logo_cutout(matrix, ratio=s["pct"] / 100)
-                width = max(600, min(s["res"], 4096))
-                render_card(matrix, width, **card).save(card_path, format="PNG")
+                side = max(600, min(s["res"], 8192))
+                render_card(matrix, side, **card).save(card_path, format="PNG", dpi=PNG_DPI)
                 text += self.t("card_saved").format(path=card_path)
             except Exception as error:
                 text += self.t("card_error").format(err=error)
