@@ -2,6 +2,10 @@
 
 All notable changes to QRcode are listed here, newest first.
 
+## [2.5.1] - 2026-12-31
+
+- The info card now follows the corner rounding setting, and its call to action uses the same colour as the header.
+
 ## [2.5.0] - 2026-12-31
 
 - The info card is now square (1:1) and can use the site's theme colour; all PNG files are tagged 300 DPI.

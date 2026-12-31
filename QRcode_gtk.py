@@ -31,7 +31,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.5.1"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -47,6 +47,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.5.1", "The info card now follows the corner rounding setting, and its call to action uses the same colour as the header."),
         ("2.5.0", "The info card is now square (1:1) and can use the site's theme colour; all PNG files are tagged 300 DPI."),
         ("2.4.0", "Optional info card (PNG) showing the real domain, a title and a call to action, with link warnings."),
         ("2.3.0", "The interface language now follows the system language; the manual language menu was removed."),
@@ -71,6 +72,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.5.1", "Tietokortti noudattaa nyt reunojen pyöristystä, ja toimintakehotteen alue on samanvärinen kuin yläosa."),
         ("2.5.0", "Tietokortti on nyt neliö (1:1) ja voi käyttää sivuston teemaväriä; kaikkiin PNG-tiedostoihin merkitään 300 DPI."),
         ("2.4.0", "Valinnainen tietokortti (PNG), jossa näkyvät todellinen verkkotunnus, otsikko ja toimintakehote, sekä linkkivaroitukset."),
         ("2.3.0", "Käyttöliittymän kieli valitaan nyt järjestelmän kielen mukaan; käsin tehtävä kielivalinta poistettiin."),
@@ -520,10 +522,17 @@ def _wrap(text, font, width):
     return lines + [line] if line else lines
 
 
-def render_card(matrix, side, title, host, redirect, cta, color=""):
+def render_card(matrix, side, title, host, redirect, cta, color="", angle=0):
     """Square card: header, QR code and call to action."""
     u = side / 600
-    pad, gap, text_width = round(24 * u), round(10 * u), round(552 * u)
+    pad, gap, margin = round(24 * u), round(10 * u), round(24 * u)
+    # Keep the first and last text rows clear of the rounded corners.
+    n = len(matrix)
+    radius = deg_to_frame_radius_modules(angle, n) / n * side
+    if radius > pad:
+        inset = radius - math.sqrt(radius ** 2 - (radius - pad) ** 2)
+        margin = max(margin, round(inset + 8 * u))
+    text_width = side - 2 * margin
     color = color or CARD_COLOR
     on_color = _text_on(color)
 
@@ -543,7 +552,7 @@ def render_card(matrix, side, title, host, redirect, cta, color=""):
     head = block(title, 34, True, on_color, 2) + block(host, 26, False, on_color, 3)
     if redirect:
         head += block("→ " + redirect, 22, False, on_color, 2)
-    foot = block(cta, 28, True, "#111111", 2)
+    foot = block(cta, 28, True, on_color, 2)
     head_h = sum(row[3] for row in head) + 2 * pad
     foot_h = sum(row[3] for row in foot) + 2 * pad if foot else 0
     qr_size = min(side - 2 * gap, side - head_h - foot_h - 2 * gap)
@@ -554,13 +563,14 @@ def render_card(matrix, side, title, host, redirect, cta, color=""):
     top = head_h + (side - head_h - foot_h - qr_size) // 2
     card.paste(render_qr_image(matrix, qr_size), ((side - qr_size) // 2, top))
     if foot:
-        # A pale tint of the same colour keeps the dark text readable.
-        tint = tuple(round(255 - (255 - c) * 0.15) for c in ImageColor.getrgb(color))
-        draw.rectangle((0, side - foot_h, side, side), fill=tint)
+        draw.rectangle((0, side - foot_h, side, side), fill=color)
     for rows, y in ((head, pad), (foot, side - foot_h + pad)):
         for line, font, fill, height in rows:
             draw.text(((side - font.getlength(line)) / 2, y), line, font=font, fill=fill)
             y += height
+    mask = _rounded_mask(side, angle, n)
+    if mask is not None:
+        card.putalpha(mask)  # transparent outside the corners
     return card
 
 
@@ -835,7 +845,8 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         target = url_host(self.final_url) if self.final_url else ""
         return dict(title=self.title_entry.get_text().strip(), host=host,
                     redirect=target if target != host else "",
-                    cta=self.cta_entry.get_text().strip(), color=self.page_color)
+                    cta=self.cta_entry.get_text().strip(), color=self.page_color,
+                    angle=round(self.radius_scale.get_value()))
 
     def schedule_preview(self, *_args):
         self.ecc_level = self.ecc_combo.get_active_id() or self.ecc_level
