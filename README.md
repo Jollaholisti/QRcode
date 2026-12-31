@@ -26,3 +26,5 @@ Tested on Linux Mint 22.3.
 Copyright © 2026 Jollaholisti. Licensed under GPL-3.0-or-later, see [LICENSE](LICENSE).
 
 ![Screenshot](QRcode_screenshot.png)
+
+![Changelog](CHANGELOG.md)
