@@ -27,4 +27,6 @@ Copyright © 2026 Jollaholisti. Licensed under GPL-3.0-or-later, see [LICENSE](L
 
 ![Screenshot](QRcode_screenshot.png)
 
-![Changelog](CHANGELOG.md)
+## Changelog
+
+[Changelog](CHANGELOG.md)
