@@ -2,6 +2,10 @@
 
 All notable changes to QRcode are listed here, newest first.
 
+## [2.6.0] - 2026-12-31
+
+- Eyedropper for picking the info card colour from anywhere on the screen; blue save button.
+
 ## [2.5.1] - 2026-12-31
 
 - The info card now follows the corner rounding setting, and its call to action uses the same colour as the header.

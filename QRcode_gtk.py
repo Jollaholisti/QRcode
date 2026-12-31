@@ -31,7 +31,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.5.1"
+APP_VERSION = "2.6.0"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -47,6 +47,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.6.0", "Eyedropper for picking the info card colour from anywhere on the screen; blue save button."),
         ("2.5.1", "The info card now follows the corner rounding setting, and its call to action uses the same colour as the header."),
         ("2.5.0", "The info card is now square (1:1) and can use the site's theme colour; all PNG files are tagged 300 DPI."),
         ("2.4.0", "Optional info card (PNG) showing the real domain, a title and a call to action, with link warnings."),
@@ -72,6 +73,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.6.0", "Pipetti, jolla tietokortin värin voi poimia mistä tahansa näytöltä; sininen tallennuspainike."),
         ("2.5.1", "Tietokortti noudattaa nyt reunojen pyöristystä, ja toimintakehotteen alue on samanvärinen kuin yläosa."),
         ("2.5.0", "Tietokortti on nyt neliö (1:1) ja voi käyttää sivuston teemaväriä; kaikkiin PNG-tiedostoihin merkitään 300 DPI."),
         ("2.4.0", "Valinnainen tietokortti (PNG), jossa näkyvät todellinen verkkotunnus, otsikko ja toimintakehote, sekä linkkivaroitukset."),
@@ -100,6 +102,11 @@ CHANGELOG = {
 
 TRANSLATIONS = {
     "en": {
+        "card_pick": 'Pick colour from screen',
+        "card_reset": 'Automatic colour',
+        "pick_hint": 'Click to pick a colour, Esc cancels',
+        "pick_done": 'Card colour: {color}',
+        "pick_failed": 'Picking from the screen does not work in this session (Wayland).',
         "card_check": 'Also save an info card (PNG)',
         "card_fetch": 'Fetch info from link',
         "card_title": 'Card title',
@@ -159,6 +166,11 @@ TRANSLATIONS = {
         "error_msg": "Failed to save SVG:\n{err}",
     },
     "fi": {
+        "card_pick": 'Poimi väri näytöltä',
+        "card_reset": 'Automaattinen väri',
+        "pick_hint": 'Poimi väri napsauttamalla, Esc peruuttaa',
+        "pick_done": 'Kortin väri: {color}',
+        "pick_failed": 'Värin poiminta näytöltä ei toimi tässä istunnossa (Wayland).',
         "card_check": 'Tallenna myös tietokortti (PNG)',
         "card_fetch": 'Hae tiedot linkistä',
         "card_title": 'Kortin otsikko',
@@ -610,6 +622,63 @@ class ColorScheme:
         self.gtk.set_property("gtk-application-prefer-dark-theme", dark)
 
 
+SAVE_BUTTON_CSS = b"""
+button.qr-save { background-image: none; background-color: #2379e2; border-color: #1b62ba;
+                 color: #ffffff; text-shadow: none; }
+button.qr-save label { color: #ffffff; }
+button.qr-save:hover { background-color: #3b8beb; }
+button.qr-save:active { background-color: #1b62ba; }
+button.qr-save:disabled { opacity: 0.5; }
+"""
+
+
+class ScreenColorPicker(Gtk.Window):
+    """Shows a frozen screenshot; a click returns the colour under the pointer (X11)."""
+
+    def __init__(self, hint, done):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL, title=hint, decorated=False)
+        self.done = done
+        root = Gdk.get_default_root_window()
+        self.scale = root.get_scale_factor()
+        width, height = root.get_width(), root.get_height()
+        self.shot = Gdk.pixbuf_get_from_window(root, 0, 0, width, height)
+        shown = self.shot
+        if self.scale > 1:  # HiDPI: the screenshot is in device pixels
+            shown = shown.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+        area = Gtk.EventBox()
+        area.add(Gtk.Image(pixbuf=shown, halign=Gtk.Align.START, valign=Gtk.Align.START))
+        area.set_tooltip_text(hint)
+        area.connect("button-press-event", self.on_click)
+        self.add(area)
+        self.connect("key-press-event", self.on_key)
+        self.connect("realize", self.on_realize)
+        self.move(0, 0)
+        self.set_default_size(width, height)
+        self.set_keep_above(True)
+        self.fullscreen()
+        self.show_all()
+
+    def on_realize(self, _widget):
+        window = self.get_window()
+        window.set_fullscreen_mode(Gdk.FullscreenMode.ALL_MONITORS)
+        window.set_cursor(Gdk.Cursor.new_from_name(window.get_display(), "crosshair"))
+
+    def color_at(self, x, y):
+        x = min(max(int(x * self.scale), 0), self.shot.get_width() - 1)
+        y = min(max(int(y * self.scale), 0), self.shot.get_height() - 1)
+        offset = y * self.shot.get_rowstride() + x * self.shot.get_n_channels()
+        return "#%02x%02x%02x" % tuple(self.shot.get_pixels()[offset:offset + 3])
+
+    def on_click(self, _widget, event):
+        if event.button == 1:
+            self.done(self.color_at(event.x_root, event.y_root))
+        self.destroy()
+
+    def on_key(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.destroy()
+
+
 class QRcodeWindow(Gtk.ApplicationWindow):
     PREVIEW_SIZE = 280
 
@@ -619,7 +688,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.last_dir = os.path.expanduser("~")
         self.preview_job = None
         self.preview_key = None
-        self.final_url = self.page_color = ""
+        self.final_url = self.page_color = self.picked_color = ""
         self.busy = False
         self.translators = []  # callables that refresh the visible texts
         self._setup_titlebar()
@@ -754,6 +823,16 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             card.add(self._label(key))
             card.add(entry)
             entry.connect("changed", self.schedule_preview)
+        colors = Gtk.Box(spacing=6, homogeneous=True)
+        pick = self._translated(Gtk.Button(), "card_pick")
+        pick.set_image(Gtk.Image.new_from_icon_name("color-select-symbolic", Gtk.IconSize.BUTTON))
+        pick.set_always_show_image(True)
+        pick.connect("clicked", self.on_pick_color)
+        reset = self._translated(Gtk.Button(), "card_reset")
+        reset.connect("clicked", lambda _b: self.set_picked_color(""))
+        colors.add(pick)
+        colors.add(reset)
+        card.add(colors)
         self.card_status = self._label()
         self.translators.append(lambda: self.card_status.set_text(self.t("card_privacy")))
         self.card_status.set_line_wrap(True)
@@ -766,7 +845,12 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.url_entry.connect("changed", self.forget_page)
 
         save = self.save_button = self._translated(Gtk.Button(), "save_btn")
-        save.get_style_context().add_class("suggested-action")  # theme accent
+        save.get_style_context().add_class("qr-save")
+        css = Gtk.CssProvider()
+        css.load_from_data(SAVE_BUTTON_CSS)
+        save.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        save.get_child() and save.get_child().get_style_context().add_provider(
+            css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         save.connect("clicked", self.on_generate)
         form.attach(save, 0, next(rows), 1, 1)
 
@@ -845,8 +929,21 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         target = url_host(self.final_url) if self.final_url else ""
         return dict(title=self.title_entry.get_text().strip(), host=host,
                     redirect=target if target != host else "",
-                    cta=self.cta_entry.get_text().strip(), color=self.page_color,
+                    cta=self.cta_entry.get_text().strip(), color=self.picked_color or self.page_color,
                     angle=round(self.radius_scale.get_value()))
+
+    def on_pick_color(self, _button):
+        if "Wayland" in type(Gdk.Display.get_default()).__name__:
+            self.card_status.set_text(self.t("pick_failed"))
+            return
+        self.picker = ScreenColorPicker(self.t("pick_hint"), self.set_picked_color)
+
+    def set_picked_color(self, color):
+        """A picked colour wins over the site's own; "" returns to automatic."""
+        self.picked_color = color
+        self.card_status.set_text(
+            self.t("pick_done").format(color=color) if color else self.t("card_privacy"))
+        self.schedule_preview()
 
     def schedule_preview(self, *_args):
         self.ecc_level = self.ecc_combo.get_active_id() or self.ecc_level
