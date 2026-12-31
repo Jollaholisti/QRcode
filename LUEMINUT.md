@@ -7,16 +7,17 @@ QR-koodigeneraattori Linux Mintille 22.3+. Tallentaa koodit SVG- ja PNG-muodossa
 ## Ominaisuudet
 
 - Reaaliaikainen esikatselu
+- Valinnainen tietokortti (PNG): verkkotunnus, otsikko ja toimintakehote
 - Virheenkorjaustasot L, M, Q ja H
 - Valkoinen alue keskellä logoa varten
 - Pyöristetyt ulkokulmat ja läpinäkyvä tausta niiden ulkopuolella (PNG)
-- Käyttöliittymä suomeksi ja englanniksi
+- Käyttöliittymä suomeksi tai englanniksi järjestelmän kielen mukaan
 
 ## Asennus
 
-1. Lataa uusin `.deb`-tiedosto [Releases-sivulta](https://github.com/Jollaholisti/clean-qr/releases).
+1. Lataa uusin `.deb`-tiedosto [Releases-sivulta](../../releases).
 2. Kaksoisnapsauta tiedostoa ja valitse **Asenna paketti**.
-3. Avaa **QR-koodigeneraattori** sovellusvalikosta.
+3. Avaa **QRcode** sovellusvalikosta.
 
 Testattu: Linux Mint 22.3.
 

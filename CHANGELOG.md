@@ -2,6 +2,10 @@
 
 All notable changes to QRcode are listed here, newest first.
 
+## [2.4.0] - 2026-12-31
+
+- Optional info card (PNG) showing the real domain, a title and a call to action, with link warnings.
+
 ## [2.3.0] - 2026-12-30
 
 - The interface language now follows the system language; the manual language menu was removed.

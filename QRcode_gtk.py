@@ -13,7 +13,11 @@ import locale
 import math
 import os
 import threading
+import urllib.parse
+import urllib.request
 from functools import lru_cache
+from html.parser import HTMLParser
+from itertools import count
 
 import gi
 
@@ -22,12 +26,12 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 import qrcode
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -43,6 +47,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.4.0", "Optional info card (PNG) showing the real domain, a title and a call to action, with link warnings."),
         ("2.3.0", "The interface language now follows the system language; the manual language menu was removed."),
         ("2.2.2", "A wide quiet zone no longer enlarges the logo area over the QR code."),
         ("2.2.1", "Menu and panel icon fix, logo size slider disabled when unused, tidier preview info."),
@@ -65,6 +70,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.4.0", "Valinnainen tietokortti (PNG), jossa näkyvät todellinen verkkotunnus, otsikko ja toimintakehote, sekä linkkivaroitukset."),
         ("2.3.0", "Käyttöliittymän kieli valitaan nyt järjestelmän kielen mukaan; käsin tehtävä kielivalinta poistettiin."),
         ("2.2.2", "Leveä reunus ei enää suurenna logoaluetta QR-koodin päälle."),
         ("2.2.1", "Korjaus valikon ja paneelin kuvakkeeseen, logon kokosäädin pois käytöstä kun sitä ei tarvita, siistimpi esikatselun tietorivi."),
@@ -90,6 +96,22 @@ CHANGELOG = {
 
 TRANSLATIONS = {
     "en": {
+        "card_check": 'Also save an info card (PNG)',
+        "card_fetch": 'Fetch info from link',
+        "card_title": 'Card title',
+        "card_cta": 'Call to action',
+        "card_default_cta": 'Scan to open',
+        "card_privacy": 'Fetching opens the page once from this computer.',
+        "card_need_url": 'The card needs a full http:// or https:// address.',
+        "card_fetching": 'Fetching…',
+        "card_fetched": 'Info fetched. Check the text before saving.',
+        "card_failed": 'Could not fetch the page: {err}',
+        "card_saved": '\n\nInfo card:\n{path}',
+        "card_error": '\n\nThe info card failed: {err}',
+        "warn_http": '⚠ Not encrypted (http).',
+        "warn_redirect": '⚠ The link redirects to another address: {host}',
+        "warn_idn": '⚠ The domain has special characters. Check it carefully.',
+        "warn_userinfo": '⚠ The address contains “@”, which can mislead.',
         "title": "QRcode",
         "subtitle": "Vector SVG & crisp PNG export with live preview",
         "menu_info": "Info",
@@ -133,6 +155,22 @@ TRANSLATIONS = {
         "error_msg": "Failed to save SVG:\n{err}",
     },
     "fi": {
+        "card_check": 'Tallenna myös tietokortti (PNG)',
+        "card_fetch": 'Hae tiedot linkistä',
+        "card_title": 'Kortin otsikko',
+        "card_cta": 'Toimintakehote',
+        "card_default_cta": 'Skannaa ja avaa',
+        "card_privacy": 'Haku avaa sivun kerran tältä koneelta.',
+        "card_need_url": 'Kortti vaatii kokonaisen http:// tai https:// -osoitteen.',
+        "card_fetching": 'Haetaan…',
+        "card_fetched": 'Tiedot haettu. Tarkista teksti ennen tallennusta.',
+        "card_failed": 'Sivua ei voitu hakea: {err}',
+        "card_saved": '\n\nTietokortti:\n{path}',
+        "card_error": '\n\nTietokortin luonti epäonnistui: {err}',
+        "warn_http": '⚠ Yhteys ei ole salattu (http).',
+        "warn_redirect": '⚠ Linkki ohjaa toiseen osoitteeseen: {host}',
+        "warn_idn": '⚠ Verkkotunnuksessa on erikoismerkkejä. Tarkista se huolella.',
+        "warn_userinfo": '⚠ Osoitteessa on @-merkki, joka voi johtaa harhaan.',
         "title": "QRcode",
         "subtitle": "Vektori-SVG ja terävä PNG-vienti reaaliaikaisella esikatselulla",
         "menu_info": "Info",
@@ -366,6 +404,130 @@ def generate_png(
     image.save(png_filename, format="PNG")
 
 
+CARD_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf"
+
+
+def url_host(url):
+    """Host name of a web address, in its ASCII form, or "" if not a web link."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        if parts.scheme not in ("http", "https") or not host:
+            return ""
+        return host.encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return ""
+
+
+def url_warnings(url, final_url):
+    """Translation keys (and the target host) for things worth checking."""
+    found = []
+    host = url_host(url)
+    if url.lower().startswith("http://"):
+        found.append(("warn_http", ""))
+    if "@" in urllib.parse.urlsplit(url).netloc:
+        found.append(("warn_userinfo", ""))
+    if "xn--" in host:
+        found.append(("warn_idn", ""))
+    target = url_host(final_url) if final_url else ""
+    if target and target != host:
+        found.append(("warn_redirect", target))
+    return found
+
+
+class _HeadParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.title, self.og_title, self.in_title = "", "", False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "title":
+            self.in_title = True
+        elif tag == "meta" and attrs.get("property") == "og:title":
+            self.og_title = attrs.get("content") or ""
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+
+
+def fetch_page_info(url):
+    """(title, final address). Reads at most 512 KiB of the page."""
+    request = urllib.request.Request(url, headers={"User-Agent": "QRcode/" + APP_VERSION})
+    with urllib.request.urlopen(request, timeout=8) as response:
+        final_url = response.geturl()
+        charset = response.headers.get_content_charset() or "utf-8"
+        data = response.read(512 * 1024)
+    try:
+        page = data.decode(charset, "replace")
+    except LookupError:
+        page = data.decode("utf-8", "replace")
+    parser = _HeadParser()
+    parser.feed(page)
+    # Drop control and direction-changing characters that could disguise text.
+    title = "".join(c for c in " ".join((parser.og_title or parser.title).split()) if c.isprintable())
+    return title[:80], final_url
+
+
+def _wrap(text, font, width):
+    """Wrap by words, splitting words that are wider than a line."""
+    lines, line = [], ""
+    for word in text.split():
+        candidate = f"{line} {word}".strip()
+        if font.getlength(candidate) <= width:
+            line = candidate
+            continue
+        if line:
+            lines.append(line)
+        line = ""
+        for char in word:
+            if line and font.getlength(line + char) > width:
+                lines.append(line)
+                line = ""
+            line += char
+    return lines + [line] if line else lines
+
+
+def render_card(matrix, width, title, host, redirect, cta):
+    """Card with a header, the QR code and a call to action."""
+    u = width / 600
+    pad, text_width = round(30 * u), round(540 * u)
+
+    def block(text, size, bold, color, limit=None):
+        font = ImageFont.truetype(CARD_FONT % ("-Bold" if bold else ""), round(size * u))
+        lines = _wrap(text, font, text_width)
+        if limit and len(lines) > limit:
+            lines = lines[:limit]
+            lines[-1] = lines[-1][:-1] + "…"
+        return [(line, font, color, round(size * 1.3 * u)) for line in lines]
+
+    # The domain is never shortened: cutting it could hide who owns it.
+    head = block(title, 36, True, "#ffffff", 2) + block(host, 28, False, "#cfe0f0")
+    if redirect:
+        head += block("→ " + redirect, 24, False, "#ffd9a0")
+    foot = block(cta, 30, True, "#222222", 2)
+    head_h = sum(row[3] for row in head) + 2 * pad
+    foot_h = sum(row[3] for row in foot) + 2 * pad if foot else pad
+    qr_size = round(500 * u)
+
+    card = Image.new("RGB", (width, head_h + qr_size + foot_h), "#ffffff")
+    draw = ImageDraw.Draw(card)
+    draw.rectangle((0, 0, width, head_h - 1), fill="#1f5077")
+    card.paste(render_qr_image(matrix, qr_size), ((width - qr_size) // 2, head_h))
+    if foot:
+        draw.rectangle((0, head_h + qr_size, width, card.height), fill="#f5ecdc")
+    for rows, y in ((head, pad), (foot, head_h + qr_size + pad)):
+        for line, font, color, height in rows:
+            draw.text((pad, y), line, font=font, fill=color)
+            y += height
+    return card
+
+
 def system_language() -> str:
     """The user's preferred supported language, English if there is none."""
     # Honours LANGUAGE, LC_ALL, LC_MESSAGES and LANG in the standard order.
@@ -411,6 +573,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.last_dir = os.path.expanduser("~")
         self.preview_job = None
         self.preview_key = None
+        self.final_url = ""
         self.busy = False
         self.translators = []  # callables that refresh the visible texts
         self._setup_titlebar()
@@ -491,7 +654,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         form = Gtk.Grid(row_spacing=8, column_spacing=12, hexpand=True)
         body.pack_start(form, True, True, 0)
 
-        rows = iter(range(20))
+        rows = count()
 
         def add(key, widget):
             form.attach(self._label(key, bold=True), 0, next(rows), 1, 1)
@@ -533,6 +696,29 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.png_check = self._translated(Gtk.CheckButton(), "export_png")
         form.attach(self.png_check, 0, next(rows), 1, 1)
 
+        self.card_check = self._translated(Gtk.CheckButton(), "card_check")
+        form.attach(self.card_check, 0, next(rows), 1, 1)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.fetch_button = self._translated(Gtk.Button(), "card_fetch")
+        self.fetch_button.connect("clicked", self.on_fetch)
+        card.add(self.fetch_button)
+        self.title_entry = Gtk.Entry(max_length=80)
+        self.cta_entry = Gtk.Entry(max_length=60, text=self.t("card_default_cta"))
+        for key, entry in (("card_title", self.title_entry), ("card_cta", self.cta_entry)):
+            card.add(self._label(key))
+            card.add(entry)
+            entry.connect("changed", self.schedule_preview)
+        self.card_status = self._label()
+        self.translators.append(lambda: self.card_status.set_text(self.t("card_privacy")))
+        self.card_status.set_line_wrap(True)
+        self.card_status.set_max_width_chars(40)
+        card.add(self.card_status)
+        self.revealer = Gtk.Revealer()
+        self.revealer.add(card)
+        form.attach(self.revealer, 0, next(rows), 1, 1)
+        self.card_check.connect("toggled", self.on_card_toggled)
+        self.url_entry.connect("changed", self.forget_page)
+
         save = self.save_button = self._translated(Gtk.Button(), "save_btn")
         save.get_style_context().add_class("suggested-action")  # theme accent
         save.connect("clicked", self.on_generate)
@@ -565,6 +751,56 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         self.ecc_combo.set_active_id(level)
         self.schedule_preview()
 
+    def on_card_toggled(self, check):
+        self.revealer.set_reveal_child(check.get_active())
+        self.schedule_preview()
+
+    def forget_page(self, *_args):
+        """Fetched facts belong to one address only."""
+        self.final_url = ""
+        self.title_entry.set_text("")
+        self.card_status.set_text(self.t("card_privacy"))
+
+    def on_fetch(self, _button):
+        url = self.url_entry.get_text().strip()
+        if not url_host(url):
+            self.card_status.set_text(self.t("card_need_url"))
+            return
+        self.fetch_button.set_sensitive(False)
+        self.card_status.set_text(self.t("card_fetching"))
+
+        def work():
+            try:
+                result = fetch_page_info(url), None
+            except Exception as error:
+                result = None, str(error)
+            GLib.idle_add(self.on_fetched, url, *result)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_fetched(self, url, info, error):
+        self.fetch_button.set_sensitive(True)
+        if url != self.url_entry.get_text().strip():
+            self.card_status.set_text(self.t("card_privacy"))
+        elif error:
+            self.card_status.set_text(self.t("card_failed").format(err=error))
+        else:
+            title, self.final_url = info
+            self.title_entry.set_text(title)
+            self.card_status.set_text(self.t("card_fetched"))
+            self.schedule_preview()
+        return False
+
+    def card_data(self, url):
+        """Card contents, or None when no card is wanted or possible."""
+        host = url_host(url)
+        if not self.card_check.get_active() or not host:
+            return None
+        target = url_host(self.final_url) if self.final_url else ""
+        return dict(title=self.title_entry.get_text().strip(), host=host,
+                    redirect=target if target != host else "",
+                    cta=self.cta_entry.get_text().strip())
+
     def schedule_preview(self, *_args):
         self.ecc_level = self.ecc_combo.get_active_id() or self.ecc_level
         if self.preview_job is None and hasattr(self, "logo_label"):
@@ -595,7 +831,9 @@ class QRcodeWindow(Gtk.ApplicationWindow):
         angle = self.radius_scale.get_value()
         pct = round(self.logo_scale.get_value())
         logo = self.logo_check.get_active()
-        key = (url, border, res, round(angle), pct, logo, self.ecc_level)
+        card = self.card_data(url)
+        key = (url, border, res, round(angle), pct, logo, self.ecc_level,
+               self.card_check.get_active(), self.final_url, str(card))
         if key == self.preview_key:
             return False
         self.preview_key = key
@@ -620,11 +858,22 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             self.logo_label.set_text(self.t("preview_logo_on").format(pct=pct, px=px))
         else:
             self.logo_label.set_text(self.t("preview_logo_off").format(pct=pct))
-        size = self.PREVIEW_SIZE
+        if card:
+            image = render_card(matrix, 600, **card)
+            image.thumbnail((self.PREVIEW_SIZE, 440))
+            image = image.convert("RGBA")
         # Transparent corners show the theme's own background.
         self.preview.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(
             GLib.Bytes.new(image.tobytes()), GdkPixbuf.Colorspace.RGB, True, 8,
-            size, size, size * 4))
+            image.width, image.height, image.width * 4))
+        notes = []
+        if self.card_check.get_active():
+            if card is None:
+                notes.append(self.t("card_need_url"))
+            else:
+                notes += [self.t(k).format(host=h) for k, h in url_warnings(url, self.final_url)]
+        if notes:
+            self.logo_label.set_text("\n".join([self.logo_label.get_text()] + notes))
         info = self.t("preview_info").format(n=n, ecc=self.ecc_level, res=res)
         # Break before the last item, so "px" never wraps on its own.
         self.info_label.set_text("\n".join(part.strip() for part in info.rsplit("•", 1)))
@@ -680,12 +929,20 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             if self._message(Gtk.MessageType.QUESTION, os.path.basename(png_path) + " ?",
                              png_path, Gtk.ButtonsType.OK_CANCEL) != Gtk.ResponseType.OK:
                 return
+        card = self.card_data(s["url"])
+        card_path = os.path.splitext(path)[0] + "_card.png" if card else None
+        if card_path and os.path.exists(card_path):
+            if self._message(Gtk.MessageType.QUESTION, os.path.basename(card_path) + " ?",
+                             card_path, Gtk.ButtonsType.OK_CANCEL) != Gtk.ResponseType.OK:
+                return
+        if card:
+            card["path"] = card_path
         self.last_dir = os.path.dirname(path)
         self._set_busy(True)
         # Widgets are read above; the worker only gets plain values.
         threading.Thread(
             target=self._export,
-            args=(s, self.ecc_level, path, png_path if want_png else None),
+            args=(s, self.ecc_level, path, png_path if want_png else None, card),
         ).start()
 
     def _set_busy(self, busy):
@@ -696,7 +953,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             cursor = Gdk.Cursor.new_from_name(window.get_display(), "progress") if busy else None
             window.set_cursor(cursor)
 
-    def _export(self, s, ecc_level, path, png_path):
+    def _export(self, s, ecc_level, path, png_path, card=None):
         """Runs off the main loop, so large exports do not freeze the window."""
         options = dict(frame_angle=s["angle"], logo_enabled=s["logo"], logo_ratio=s["pct"] / 100)
         try:
@@ -713,6 +970,16 @@ class QRcodeWindow(Gtk.ApplicationWindow):
                 text += self.t("done_png_line").format(png_path=png_path)
             except Exception as error:
                 text += self.t("png_error_warn").format(err=error)
+        if card:
+            card_path = card.pop("path")
+            try:
+                if s["logo"]:
+                    matrix, _ = apply_logo_cutout(matrix, ratio=s["pct"] / 100)
+                width = max(600, min(s["res"], 4096))
+                render_card(matrix, width, **card).save(card_path, format="PNG")
+                text += self.t("card_saved").format(path=card_path)
+            except Exception as error:
+                text += self.t("card_error").format(err=error)
         GLib.idle_add(self._export_done, Gtk.MessageType.INFO, "done_title", text)
 
     def _export_done(self, kind, title_key, text):
