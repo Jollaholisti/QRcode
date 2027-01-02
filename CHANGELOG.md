@@ -2,6 +2,10 @@
 
 All notable changes to QRcode are listed here, newest first.
 
+## [2.7.0] - 2027-01-02
+
+- Code split into modules; maximum resolution is now 16384 px.
+
 ## [2.6.1] - 2027-01-02
 
 - The info card is now saved at exactly the chosen resolution, also below 600 px.
