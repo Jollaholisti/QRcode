@@ -2,6 +2,10 @@
 
 All notable changes to QRcode are listed here, newest first.
 
+## [2.6.1] - 2027-01-02
+
+- The info card is now saved at exactly the chosen resolution, also below 600 px.
+
 ## [2.6.0] - 2026-12-31
 
 - Eyedropper for picking the info card colour from anywhere on the screen; blue save button.

@@ -31,7 +31,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 APP_ID = "qrcode-gtk"
 # Lets the icon work when the script is run straight from a source folder.
 LOCAL_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), APP_ID + ".svg")
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.6.1"
 DEFAULT_FRAME_ANGLE = 30.0
 DEFAULT_ECC_LEVEL = "M"
 DEFAULT_LOGO_RATIO = 0.18  # 18% of matrix width
@@ -47,6 +47,7 @@ ECC_LEVELS = {
 
 CHANGELOG = {
     "en": [
+        ("2.6.1", "The info card is now saved at exactly the chosen resolution, also below 600 px."),
         ("2.6.0", "Eyedropper for picking the info card colour from anywhere on the screen; blue save button."),
         ("2.5.1", "The info card now follows the corner rounding setting, and its call to action uses the same colour as the header."),
         ("2.5.0", "The info card is now square (1:1) and can use the site's theme colour; all PNG files are tagged 300 DPI."),
@@ -73,6 +74,7 @@ CHANGELOG = {
         ("1.6.0", "Added 0–90° outer frame corner rounding (default 30°) for SVG & transparent PNG."),
     ],
     "fi": [
+        ("2.6.1", "Tietokortti tallentuu nyt täsmälleen valitun resoluution kokoisena, myös alle 600 px:n asetuksilla."),
         ("2.6.0", "Pipetti, jolla tietokortin värin voi poimia mistä tahansa näytöltä; sininen tallennuspainike."),
         ("2.5.1", "Tietokortti noudattaa nyt reunojen pyöristystä, ja toimintakehotteen alue on samanvärinen kuin yläosa."),
         ("2.5.0", "Tietokortti on nyt neliö (1:1) ja voi käyttää sivuston teemaväriä; kaikkiin PNG-tiedostoihin merkitään 300 DPI."),
@@ -102,6 +104,7 @@ CHANGELOG = {
 
 TRANSLATIONS = {
     "en": {
+        "card_small": '⚠ The card is small: text and code may be hard to read. Test before use.',
         "card_pick": 'Pick colour from screen',
         "card_reset": 'Automatic colour',
         "pick_hint": 'Click to pick a colour, Esc cancels',
@@ -166,6 +169,7 @@ TRANSLATIONS = {
         "error_msg": "Failed to save SVG:\n{err}",
     },
     "fi": {
+        "card_small": '⚠ Kortti on pieni: teksti ja koodi voivat olla vaikealukuisia. Testaa ennen käyttöä.',
         "card_pick": 'Poimi väri näytöltä',
         "card_reset": 'Automaattinen väri',
         "pick_hint": 'Poimi väri napsauttamalla, Esc peruuttaa',
@@ -536,6 +540,9 @@ def _wrap(text, font, width):
 
 def render_card(matrix, side, title, host, redirect, cta, color="", angle=0):
     """Square card: header, QR code and call to action."""
+    if side < 300:  # too small to lay out text directly
+        large = render_card(matrix, 600, title, host, redirect, cta, color, angle)
+        return large.resize((side, side), resample=Image.Resampling.LANCZOS)
     u = side / 600
     pad, gap, margin = round(24 * u), round(10 * u), round(24 * u)
     # Keep the first and last text rows clear of the rounded corners.
@@ -1015,6 +1022,8 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             if card is None:
                 notes.append(self.t("card_need_url"))
             else:
+                if res < 300:
+                    notes.append(self.t("card_small"))
                 notes += [self.t(k).format(host=h) for k, h in url_warnings(url, self.final_url)]
         if notes:
             self.logo_label.set_text("\n".join([self.logo_label.get_text()] + notes))
@@ -1119,7 +1128,7 @@ class QRcodeWindow(Gtk.ApplicationWindow):
             try:
                 if s["logo"]:
                     matrix, _ = apply_logo_cutout(matrix, ratio=s["pct"] / 100)
-                side = max(600, min(s["res"], 8192))
+                side = s["res"]
                 render_card(matrix, side, **card).save(card_path, format="PNG", dpi=PNG_DPI)
                 text += self.t("card_saved").format(path=card_path)
             except Exception as error:
